@@ -142,6 +142,7 @@
     <div id="hudLabel">—</div>
     <div id="hudSub">take 0 / 0</div>
     <div id="hudStatus">Show both hands to the headset.</div>
+    <div id="hudDiag" style="font-size:0.8rem;color:#ffd166;font-family:ui-monospace,Consolas,monospace;margin-bottom:10px;min-height:1.2em;"></div>
     <div id="hudBtns">
       <button id="btnPrev" class="ghost">‹ Prev</button>
       <button id="btnSnap">Snapshot</button>
@@ -254,17 +255,30 @@ function sampleHand(frame, refSpace, inputSource, headPose) {
   if (!hand) return null;
 
   const raw = {};
+  const missing = [];
   for (const [name, xrName] of JOINT_ORDER) {
     if (!xrName) continue;
     const space = hand.get(xrName);
-    if (!space) return null;
-    const jp = frame.getJointPose(space, refSpace);
-    if (!jp) return null;                       // tracking lost this frame
+    const jp = space ? frame.getJointPose(space, refSpace) : null;
+    if (!jp) { missing.push(name); raw[name] = null; continue; }
     raw[name] = {
       pos: v(jp.transform.position.x, jp.transform.position.y, jp.transform.position.z),
       rot: jp.transform.orientation,
       radius: jp.radius
     };
+  }
+
+  // The wrist is the one joint we cannot do without — everything else is
+  // expressed relative to it. If individual finger joints drop out (Quest
+  // does this constantly at the edge of tracking), inherit the previous
+  // joint in that finger's chain rather than throwing the whole frame away.
+  if (!raw.wrist) return null;
+  for (const chain of Object.values(FINGERS)) {
+    let prev = raw.wrist;
+    for (const n of chain) {
+      if (!raw[n]) raw[n] = { pos: prev.pos, rot: prev.rot, radius: prev.radius, filled: true };
+      prev = raw[n];
+    }
   }
 
   // OpenXR places `palm` at the centre of the middle metacarpal bone.
@@ -285,6 +299,7 @@ function sampleHand(frame, refSpace, inputSource, headPose) {
     return {
       i, name,
       src: JOINT_ORDER[i][1] ? 'webxr' : 'derived',
+      tracked: !jt.filled,
       pos: rv(jt.pos),
       rot: rq(jt.rot),
       local: rv(local),
@@ -345,6 +360,7 @@ function sampleHand(frame, refSpace, inputSource, headPose) {
   return {
     handedness,
     handScale: r5(scale),
+    missingJoints: missing,
     joints,
     palmNormal: rv(palmNormal),
     palmFacing,
@@ -396,11 +412,60 @@ const hudSub      = document.getElementById('hudSub');
 const hudStatus   = document.getElementById('hudStatus');
 const countdownEl = document.getElementById('countdown');
 const recDot      = document.getElementById('recDot');
+const hudDiag     = document.getElementById('hudDiag');
+
+/* ---------------- autosave ----------------
+   window.captures is memory-only, so a tab reload or a headset sleep
+   would otherwise cost you the whole session. Mirror it to localStorage
+   after every capture and restore it on load.                        */
+const LS_KEY = 'signCaptures.v1';
+function persist() {
+  try { localStorage.setItem(LS_KEY, JSON.stringify(window.captures)); }
+  catch (e) { console.warn('Autosave failed (storage full?):', e.message); return false; }
+  return true;
+}
+function restore() {
+  try {
+    const s = localStorage.getItem(LS_KEY);
+    if (!s) return;
+    const parsed = JSON.parse(s);
+    if (Array.isArray(parsed) && parsed.length) {
+      window.captures = parsed;
+      dumpEl.value = JSON.stringify(window.captures, null, 2);
+      console.log(`%cRestored ${parsed.length} capture(s) from autosave.`, 'color:#7dffa8');
+    }
+  } catch (e) { console.warn('Could not restore autosave:', e.message); }
+}
+
+/* ---------------- what is the headset actually giving us? ----------------
+   Called while idle so a "no hands" situation explains itself in the
+   headset instead of needing a PC attached.                          */
+function diagnose(session, frame) {
+  const sources = Array.from(session.inputSources);
+  if (!sources.length) return 'no input sources — put controllers down, raise your hands';
+
+  const parts = [];
+  let handCount = 0;
+  for (const s of sources) {
+    if (!s.hand) { parts.push(`${s.handedness || '?'}:CONTROLLER`); continue; }
+    handCount++;
+    let ok = 0, miss = 0;
+    for (const [, xrName] of JOINT_ORDER) {
+      if (!xrName) continue;
+      const sp = s.hand.get(xrName);
+      if (sp && frame.getJointPose(sp, xrRefSpace)) ok++; else miss++;
+    }
+    parts.push(`${s.handedness}:hand ${ok}/25${miss ? ` (${miss} untracked)` : ''}`);
+  }
+  if (!handCount) return `${parts.join('  ')} — controllers are active, set them down`;
+  return parts.join('   ');
+}
 
 let xrSession = null, xrRefSpace = null, gl = null;
 let labels = [], labelIdx = 0, takeCounts = {};
 let mode = 'idle';                 // idle | countdown | clip
 let clipFrames = [], clipEndsAt = 0, pendingKind = null;
+let diagTick = 0;
 
 window.captures = [];              // everything captured this session
 
@@ -481,7 +546,9 @@ function onXRFrame(t, frame) {
   if (mode === 'idle') {
     hudStatus.textContent = snap
       ? `Tracking: ${Object.keys(snap.hands).join(' + ')}`
-      : 'No hands tracked — bring them into view';
+      : 'No hands tracked — see diagnostics below';
+    // diagnostics are expensive (they re-query every joint), so sample them
+    if (++diagTick % 15 === 0) hudDiag.textContent = diagnose(session, frame);
     return;
   }
 
@@ -573,8 +640,10 @@ function store(payload) {
   console.log(JSON.stringify(entry).slice(0, 400) + ' …');
   console.groupEnd();
 
+  const saved = persist();
   const target = parseInt(document.getElementById('repeats').value, 10) || 1;
-  hudStatus.textContent = `Saved ${label} (${takeCounts[label]}/${target})`;
+  hudStatus.textContent = `Saved ${label} (${takeCounts[label]}/${target})`
+    + (saved ? '' : '  ⚠ autosave full — export soon');
   if (takeCounts[label] >= target && labelIdx < labels.length - 1) {
     labelIdx++;
   }
@@ -626,8 +695,12 @@ copyBtn.addEventListener('click', async () => {
 });
 clearBtn.addEventListener('click', () => {
   window.captures = []; takeCounts = {}; dumpEl.value = '';
+  try { localStorage.removeItem(LS_KEY); } catch {}
   refreshButtons(); updateHud();
 });
+
+restore();
+refreshButtons();
 </script>
 
 </body>
