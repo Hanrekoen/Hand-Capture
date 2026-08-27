@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Quest Sign Capture — 26 Joints</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #0a0a0f;
+    color: #e6e6e6;
+    font-family: -apple-system, "Segoe UI", Roboto, sans-serif;
+    min-height: 100vh;
+    padding: 24px;
+    display: flex; flex-direction: column; align-items: center;
+  }
+  h1 { font-size: 1.4rem; font-weight: 600; margin-bottom: 4px; }
+  p.sub { color: #8a8a99; font-size: 0.9rem; margin-bottom: 20px; text-align: center; }
+  .panel {
+    width: min(92vw, 760px);
+    background: #0f0f16;
+    border: 1px solid #21212e;
+    border-radius: 12px;
+    padding: 18px;
+    margin-bottom: 14px;
+  }
+  .panel h2 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.08em; color: #6ee7ff; margin-bottom: 12px; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 10px; }
+  label.f { font-size: 0.82rem; color: #8a8a99; min-width: 128px; }
+  input[type="text"], input[type="number"], textarea {
+    background: #14141c; border: 1px solid #2a2a38; color: #e6e6e6;
+    padding: 9px 11px; border-radius: 8px; font-size: 0.88rem; font-family: inherit;
+  }
+  input[type="text"] { flex: 1; min-width: 200px; }
+  input[type="number"] { width: 92px; }
+  input:focus, textarea:focus { outline: none; border-color: #6ee7ff; }
+  button {
+    background: #6ee7ff; color: #0a0a0f; border: none; padding: 11px 20px;
+    border-radius: 8px; font-weight: 600; cursor: pointer; font-size: 0.92rem; font-family: inherit;
+  }
+  button:hover { background: #8ff0ff; }
+  button:disabled { opacity: 0.4; cursor: default; }
+  button.ghost { background: transparent; color: #6ee7ff; box-shadow: inset 0 0 0 1px #2c3b46; }
+  button.ghost:hover { background: #12222b; }
+  #support { font-size: 0.86rem; margin-bottom: 14px; min-height: 1.3em; text-align: center; }
+  .ok { color: #7dffa8; } .bad { color: #ff7d7d; } .warn { color: #ffd166; }
+  textarea { width: 100%; height: 180px; font-family: ui-monospace, Consolas, monospace; font-size: 0.74rem; resize: vertical; }
+  .hint { font-size: 0.78rem; color: #6a6a7a; line-height: 1.65; }
+  .hint code { color: #ff5fd2; font-family: ui-monospace, Consolas, monospace; }
+
+  /* ---------- in-headset DOM overlay ---------- */
+  #overlay {
+    position: fixed; inset: 0;
+    pointer-events: none;
+    display: none;
+    font-family: -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  #overlay.active { display: block; }
+  #hud {
+    position: absolute; left: 50%; bottom: 6vh; transform: translateX(-50%);
+    pointer-events: auto;
+    background: rgba(10,10,15,0.86);
+    border: 1px solid #2c3b46;
+    border-radius: 16px;
+    padding: 16px 20px;
+    min-width: 520px;
+    text-align: center;
+    backdrop-filter: blur(8px);
+  }
+  #hudLabel { font-size: 2.6rem; font-weight: 700; color: #6ee7ff; line-height: 1.1; }
+  #hudSub { font-size: 0.95rem; color: #8a8a99; margin-top: 4px; }
+  #hudStatus { font-size: 1.05rem; color: #e6e6e6; margin: 10px 0 12px; min-height: 1.3em; }
+  #hudBtns { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+  #hudBtns button { font-size: 1rem; padding: 14px 22px; }
+  #countdown {
+    position: absolute; left: 50%; top: 42%; transform: translate(-50%,-50%);
+    font-size: 9rem; font-weight: 800; color: #ff5fd2;
+    text-shadow: 0 0 40px rgba(255,95,210,0.6);
+    display: none;
+  }
+  #recDot {
+    position: absolute; left: 50%; top: 12%; transform: translateX(-50%);
+    display: none; align-items: center; gap: 10px;
+    background: rgba(10,10,15,0.8); padding: 10px 18px; border-radius: 999px;
+    color: #ff7d7d; font-weight: 700; font-size: 1.1rem;
+  }
+  #recDot::before { content: ''; width: 14px; height: 14px; border-radius: 50%; background: #ff3b3b; animation: pulse 0.8s infinite; }
+  @keyframes pulse { 50% { opacity: 0.25; } }
+</style>
+</head>
+<body>
+
+<h1>Quest Sign Capture — 26 Joints</h1>
+<p class="sub">WebXR hand tracking in the headset. Captures the same 26-joint skeleton your Quest app will see at runtime.</p>
+
+<div id="support">Checking WebXR support…</div>
+
+<div class="panel">
+  <h2>Session setup</h2>
+  <div class="row">
+    <label class="f">Labels to capture</label>
+    <input type="text" id="labelList" value="A,B,C,D,E,F,G,H,I,J,K,L,M,N,O,P,Q,R,S,T,U,V,W,X,Y,Z" />
+  </div>
+  <div class="row">
+    <label class="f">Countdown (s)</label>
+    <input type="number" id="countdownSec" value="3" min="0" max="10" />
+    <label class="f">Clip length (ms)</label>
+    <input type="number" id="clipMs" value="1500" min="200" max="8000" step="100" />
+    <label class="f">Repeats per label</label>
+    <input type="number" id="repeats" value="3" min="1" max="20" />
+  </div>
+  <div class="row">
+    <button id="enterBtn" disabled>Enter VR / Passthrough</button>
+    <button id="downloadBtn" class="ghost" disabled>Download JSON</button>
+    <button id="copyBtn" class="ghost" disabled>Copy JSON</button>
+    <button id="clearBtn" class="ghost" disabled>Clear</button>
+    <span id="count" style="color:#8a8a99;font-size:0.85rem;"></span>
+  </div>
+</div>
+
+<div class="panel">
+  <h2>Captured data</h2>
+  <textarea id="dump" readonly placeholder="Captures appear here when you exit the headset session. They also live in window.captures and print to the console (chrome://inspect remote debugging)."></textarea>
+</div>
+
+<div class="panel">
+  <h2>Running this on the Quest</h2>
+  <p class="hint">
+    WebXR needs a secure context, so <code>file://</code> from your PC over the LAN will not work.
+    Easiest options: push the file to the headset and open <code>file:///sdcard/Download/quest-sign-capture.html</code>
+    in Quest Browser, or host it over HTTPS (GitHub Pages, a tunnel like ngrok/cloudflared).
+    Enable <b>Hand Tracking</b> in Settings → Movement Tracking first.
+    To see the console live, connect the headset to a PC and open <code>chrome://inspect</code> in desktop Chrome.
+  </p>
+</div>
+
+<!-- ============ IN-HEADSET OVERLAY ============ -->
+<div id="overlay">
+  <div id="countdown">3</div>
+  <div id="recDot">REC</div>
+  <div id="hud">
+    <div id="hudLabel">—</div>
+    <div id="hudSub">take 0 / 0</div>
+    <div id="hudStatus">Show both hands to the headset.</div>
+    <div id="hudBtns">
+      <button id="btnPrev" class="ghost">‹ Prev</button>
+      <button id="btnSnap">Snapshot</button>
+      <button id="btnClip">Record clip</button>
+      <button id="btnNext" class="ghost">Next ›</button>
+      <button id="btnExit" class="ghost">Exit</button>
+    </div>
+  </div>
+</div>
+
+<script>
+/* ==================================================================
+   26-JOINT SKELETON  (OpenXR / Unity XR Hands order)
+
+   WebXR Hand Input exposes 25 joints — the OpenXR set minus `palm`.
+   We map those 25 one-to-one and derive `palm` at the centre of the
+   middle-finger metacarpal bone, which is where OpenXR defines it.
+   Same joint names and same order as the webcam capture page, so
+   downstream code does not care which tool produced the file.
+================================================================== */
+const JOINT_ORDER = [
+  ['palm',                null],                                // derived
+  ['wrist',               'wrist'],
+  ['thumbMetacarpal',     'thumb-metacarpal'],
+  ['thumbProximal',       'thumb-phalanx-proximal'],
+  ['thumbDistal',         'thumb-phalanx-distal'],
+  ['thumbTip',            'thumb-tip'],
+  ['indexMetacarpal',     'index-finger-metacarpal'],
+  ['indexProximal',       'index-finger-phalanx-proximal'],
+  ['indexIntermediate',   'index-finger-phalanx-intermediate'],
+  ['indexDistal',         'index-finger-phalanx-distal'],
+  ['indexTip',            'index-finger-tip'],
+  ['middleMetacarpal',    'middle-finger-metacarpal'],
+  ['middleProximal',      'middle-finger-phalanx-proximal'],
+  ['middleIntermediate',  'middle-finger-phalanx-intermediate'],
+  ['middleDistal',        'middle-finger-phalanx-distal'],
+  ['middleTip',           'middle-finger-tip'],
+  ['ringMetacarpal',      'ring-finger-metacarpal'],
+  ['ringProximal',        'ring-finger-phalanx-proximal'],
+  ['ringIntermediate',    'ring-finger-phalanx-intermediate'],
+  ['ringDistal',          'ring-finger-phalanx-distal'],
+  ['ringTip',             'ring-finger-tip'],
+  ['littleMetacarpal',    'pinky-finger-metacarpal'],
+  ['littleProximal',      'pinky-finger-phalanx-proximal'],
+  ['littleIntermediate',  'pinky-finger-phalanx-intermediate'],
+  ['littleDistal',        'pinky-finger-phalanx-distal'],
+  ['littleTip',           'pinky-finger-tip']
+];
+const JOINT_NAMES = JOINT_ORDER.map(j => j[0]);
+const J = {}; JOINT_NAMES.forEach((n, i) => J[n] = i);
+
+const FINGERS = {
+  thumb:  ['thumbMetacarpal','thumbProximal','thumbDistal','thumbTip'],
+  index:  ['indexMetacarpal','indexProximal','indexIntermediate','indexDistal','indexTip'],
+  middle: ['middleMetacarpal','middleProximal','middleIntermediate','middleDistal','middleTip'],
+  ring:   ['ringMetacarpal','ringProximal','ringIntermediate','ringDistal','ringTip'],
+  little: ['littleMetacarpal','littleProximal','littleIntermediate','littleDistal','littleTip']
+};
+
+/* ---------------- vector / quaternion helpers ---------------- */
+const v = (x,y,z) => ({x,y,z});
+const vSub  = (a,b) => v(a.x-b.x, a.y-b.y, a.z-b.z);
+const vAdd  = (a,b) => v(a.x+b.x, a.y+b.y, a.z+b.z);
+const vMul  = (a,s) => v(a.x*s, a.y*s, a.z*s);
+const vLen  = (a)   => Math.hypot(a.x,a.y,a.z);
+const vDot  = (a,b) => a.x*b.x + a.y*b.y + a.z*b.z;
+const vCross= (a,b) => v(a.y*b.z-a.z*b.y, a.z*b.x-a.x*b.z, a.x*b.y-a.y*b.x);
+const vNorm = (a)   => { const l = vLen(a) || 1; return vMul(a, 1/l); };
+const vLerp = (a,b,t) => v(a.x+(b.x-a.x)*t, a.y+(b.y-a.y)*t, a.z+(b.z-a.z)*t);
+
+const qConj = (q) => ({x:-q.x, y:-q.y, z:-q.z, w:q.w});
+function qMul(a, b) {
+  return {
+    x: a.w*b.x + a.x*b.w + a.y*b.z - a.z*b.y,
+    y: a.w*b.y - a.x*b.z + a.y*b.w + a.z*b.x,
+    z: a.w*b.z + a.x*b.y - a.y*b.x + a.z*b.w,
+    w: a.w*b.w - a.x*b.x - a.y*b.y - a.z*b.z
+  };
+}
+// rotate vector p by quaternion q
+function qRot(q, p) {
+  const t = vMul(vCross(v(q.x,q.y,q.z), p), 2);
+  return vAdd(vAdd(p, vMul(t, q.w)), vCross(v(q.x,q.y,q.z), t));
+}
+const r5 = (n) => Math.round(n * 100000) / 100000;
+const rv = (p) => ({ x: r5(p.x), y: r5(p.y), z: r5(p.z) });
+const rq = (q) => ({ x: r5(q.x), y: r5(q.y), z: r5(q.z), w: r5(q.w) });
+const angleBetween = (a, b) => {
+  const d = vDot(vNorm(a), vNorm(b));
+  return Math.acos(Math.max(-1, Math.min(1, d))) * 180 / Math.PI;
+};
+
+/* ==================================================================
+   SAMPLING ONE HAND FROM AN XRFRAME
+
+   Produces four things, because a sign is not just a handshape:
+
+     joints[].pos / .rot   world pose (in the reference space)
+     joints[].local        position in the WRIST'S OWN frame, scale
+                           normalized -> pure HANDSHAPE. Invariant to
+                           where the hand is and which way it points.
+     wristRelToHead        wrist position + rotation relative to the
+                           head -> the LOCATION and ORIENTATION
+                           parameters of the sign.
+     features              the 78 local floats flattened, ready to
+                           feed a classifier.
+================================================================== */
+function sampleHand(frame, refSpace, inputSource, headPose) {
+  const hand = inputSource.hand;
+  if (!hand) return null;
+
+  const raw = {};
+  for (const [name, xrName] of JOINT_ORDER) {
+    if (!xrName) continue;
+    const space = hand.get(xrName);
+    if (!space) return null;
+    const jp = frame.getJointPose(space, refSpace);
+    if (!jp) return null;                       // tracking lost this frame
+    raw[name] = {
+      pos: v(jp.transform.position.x, jp.transform.position.y, jp.transform.position.z),
+      rot: jp.transform.orientation,
+      radius: jp.radius
+    };
+  }
+
+  // OpenXR places `palm` at the centre of the middle metacarpal bone.
+  raw.palm = {
+    pos: vLerp(raw.middleMetacarpal.pos, raw.middleProximal.pos, 0.5),
+    rot: raw.middleMetacarpal.rot,
+    radius: raw.middleMetacarpal.radius
+  };
+
+  const wrist = raw.wrist;
+  const wq = qConj(wrist.rot);
+  // hand size reference: wrist -> middle knuckle, in metres
+  const scale = vLen(vSub(raw.middleProximal.pos, wrist.pos)) || 1;
+
+  const joints = JOINT_NAMES.map((name, i) => {
+    const jt = raw[name];
+    const local = vMul(qRot(wq, vSub(jt.pos, wrist.pos)), 1 / scale);
+    return {
+      i, name,
+      src: JOINT_ORDER[i][1] ? 'webxr' : 'derived',
+      pos: rv(jt.pos),
+      rot: rq(jt.rot),
+      local: rv(local),
+      radius: r5(jt.radius || 0)
+    };
+  });
+
+  // palm normal, in the wrist frame and in world space
+  const nWorld = vNorm(vCross(
+    vSub(raw.indexProximal.pos, wrist.pos),
+    vSub(raw.littleProximal.pos, wrist.pos)
+  ));
+  const handedness = inputSource.handedness;      // 'left' | 'right'
+  const palmNormal = handedness === 'left' ? vMul(nWorld, -1) : nWorld;
+
+  // wrist pose relative to the head — location + orientation of the sign
+  let wristRelToHead = null, palmFacing = null;
+  if (headPose) {
+    const hp = v(headPose.transform.position.x, headPose.transform.position.y, headPose.transform.position.z);
+    const hq = headPose.transform.orientation;
+    const hqc = qConj(hq);
+    wristRelToHead = {
+      position: rv(qRot(hqc, vSub(wrist.pos, hp))),   // metres: +x right, +y up, -z forward
+      rotation: rq(qMul(hqc, wrist.rot)),
+      distance: r5(vLen(vSub(wrist.pos, hp)))
+    };
+    // does the palm point at the viewer?
+    const toHead = vNorm(vSub(hp, wrist.pos));
+    palmFacing = r5(vDot(palmNormal, toHead));        // +1 palm at you, -1 back of hand
+  }
+
+  // cheap interpretable features: per-finger curl and inter-finger spread
+  const curl = {};
+  for (const [fname, chain] of Object.entries(FINGERS)) {
+    let total = 0;
+    for (let k = 0; k < chain.length - 2; k++) {
+      total += angleBetween(
+        vSub(raw[chain[k+1]].pos, raw[chain[k]].pos),
+        vSub(raw[chain[k+2]].pos, raw[chain[k+1]].pos)
+      );
+    }
+    curl[fname] = r5(total);
+  }
+  const spreadPair = (a, b) => r5(angleBetween(
+    vSub(raw[a[a.length-1]].pos, raw[a[1]].pos),
+    vSub(raw[b[b.length-1]].pos, raw[b[1]].pos)
+  ));
+  const spread = {
+    thumbIndex:  spreadPair(FINGERS.thumb,  FINGERS.index),
+    indexMiddle: spreadPair(FINGERS.index,  FINGERS.middle),
+    middleRing:  spreadPair(FINGERS.middle, FINGERS.ring),
+    ringLittle:  spreadPair(FINGERS.ring,   FINGERS.little)
+  };
+
+  const features = [];
+  joints.forEach(j => features.push(j.local.x, j.local.y, j.local.z));
+
+  return {
+    handedness,
+    handScale: r5(scale),
+    joints,
+    palmNormal: rv(palmNormal),
+    palmFacing,
+    wristRelToHead,
+    metrics: { curl, spread },
+    features                                   // 78 floats
+  };
+}
+
+function sampleFrame(frame, refSpace, session) {
+  const headPose = frame.getViewerPose(refSpace);
+  const hands = {};
+  for (const src of session.inputSources) {
+    if (!src.hand) continue;
+    const h = sampleHand(frame, refSpace, src, headPose);
+    if (h) hands[src.handedness] = h;
+  }
+  if (!Object.keys(hands).length) return null;
+
+  // two-handed signs: the relation between the wrists matters as much
+  // as either hand on its own
+  let betweenHands = null;
+  if (hands.left && hands.right) {
+    const lw = hands.left.joints[J.wrist], rw = hands.right.joints[J.wrist];
+    const lq = qConj(hands.left.joints[J.wrist].rot);
+    const d = vSub(v(rw.pos.x, rw.pos.y, rw.pos.z), v(lw.pos.x, lw.pos.y, lw.pos.z));
+    betweenHands = {
+      separation: r5(vLen(d)),
+      rightInLeftFrame: rv(qRot(lq, d)),
+      relativeRotation: rq(qMul(lq, hands.right.joints[J.wrist].rot))
+    };
+  }
+  return { hands, betweenHands };
+}
+
+/* ==================================================================
+   SESSION + CAPTURE FLOW
+================================================================== */
+const supportEl   = document.getElementById('support');
+const enterBtn    = document.getElementById('enterBtn');
+const downloadBtn = document.getElementById('downloadBtn');
+const copyBtn     = document.getElementById('copyBtn');
+const clearBtn    = document.getElementById('clearBtn');
+const countEl     = document.getElementById('count');
+const dumpEl      = document.getElementById('dump');
+const overlay     = document.getElementById('overlay');
+const hudLabel    = document.getElementById('hudLabel');
+const hudSub      = document.getElementById('hudSub');
+const hudStatus   = document.getElementById('hudStatus');
+const countdownEl = document.getElementById('countdown');
+const recDot      = document.getElementById('recDot');
+
+let xrSession = null, xrRefSpace = null, gl = null;
+let labels = [], labelIdx = 0, takeCounts = {};
+let mode = 'idle';                 // idle | countdown | clip
+let clipFrames = [], clipEndsAt = 0, pendingKind = null;
+
+window.captures = [];              // everything captured this session
+
+let sessionMode = 'immersive-ar';
+
+if (!navigator.xr) {
+  supportEl.innerHTML = '<span class="bad">WebXR not available. Open this page in Quest Browser over HTTPS (or file:// on the headset).</span>';
+} else {
+  Promise.all([
+    navigator.xr.isSessionSupported('immersive-ar').catch(() => false),
+    navigator.xr.isSessionSupported('immersive-vr').catch(() => false)
+  ]).then(([ar, vr]) => {
+    if (ar || vr) {
+      sessionMode = ar ? 'immersive-ar' : 'immersive-vr';
+      supportEl.innerHTML = `<span class="ok">WebXR ready (${sessionMode}${ar ? ' — passthrough' : ''}). Make sure hand tracking is enabled.</span>`;
+      enterBtn.disabled = false;
+    } else {
+      supportEl.innerHTML = '<span class="bad">No immersive session supported on this device.</span>';
+    }
+  });
+}
+
+enterBtn.addEventListener('click', async () => {
+  labels = document.getElementById('labelList').value.split(',').map(s => s.trim()).filter(Boolean);
+  if (!labels.length) labels = ['pose'];
+  labelIdx = 0;
+  takeCounts = {};
+
+  try {
+    xrSession = await navigator.xr.requestSession(sessionMode, {
+      requiredFeatures: ['hand-tracking'],
+      optionalFeatures: ['local-floor', 'dom-overlay'],
+      domOverlay: { root: overlay }
+    });
+  } catch (e) {
+    supportEl.innerHTML = `<span class="bad">Could not start session: ${e.message}. Hand tracking must be enabled in the headset.</span>`;
+    return;
+  }
+
+  const canvas = document.createElement('canvas');
+  gl = canvas.getContext('webgl2', { xrCompatible: true, alpha: true })
+    || canvas.getContext('webgl', { xrCompatible: true, alpha: true });
+  await gl.makeXRCompatible();
+  xrSession.updateRenderState({ baseLayer: new XRWebGLLayer(xrSession, gl) });
+
+  xrRefSpace = await xrSession.requestReferenceSpace('local-floor')
+    .catch(() => xrSession.requestReferenceSpace('local'));
+
+  overlay.classList.add('active');
+  updateHud();
+  hudStatus.textContent = 'Hold up your hands, then pick Snapshot or Record clip.';
+  console.log('%cSession started. 26 joints per hand.', 'color:#6ee7ff;font-weight:bold');
+
+  xrSession.addEventListener('end', onSessionEnd);
+  xrSession.requestAnimationFrame(onXRFrame);
+});
+
+function onSessionEnd() {
+  overlay.classList.remove('active');
+  xrSession = null;
+  mode = 'idle';
+  dumpEl.value = JSON.stringify(window.captures, null, 2);
+  console.log('%cSession ended.', 'color:#6ee7ff', window.captures);
+}
+
+function onXRFrame(t, frame) {
+  const session = frame.session;
+  session.requestAnimationFrame(onXRFrame);
+
+  // transparent clear so passthrough shows through
+  const layer = session.renderState.baseLayer;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
+  gl.clearColor(0, 0, 0, 0);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+  const snap = sampleFrame(frame, xrRefSpace, session);
+
+  if (mode === 'idle') {
+    hudStatus.textContent = snap
+      ? `Tracking: ${Object.keys(snap.hands).join(' + ')}`
+      : 'No hands tracked — bring them into view';
+    return;
+  }
+
+  if (mode === 'clip') {
+    if (snap) clipFrames.push({ t: r5(t), ...snap });
+    if (t >= clipEndsAt) finishClip();
+  }
+}
+
+/* ---------------- capture triggers ---------------- */
+function startCountdown(kind) {
+  if (mode !== 'idle') return;
+  pendingKind = kind;
+  const secs = parseInt(document.getElementById('countdownSec').value, 10) || 0;
+  mode = 'countdown';
+  hudStatus.textContent = kind === 'clip' ? 'Get ready — sign through the whole clip' : 'Get ready — hold the sign';
+
+  if (secs <= 0) return fire();
+  let n = secs;
+  countdownEl.style.display = 'block';
+  countdownEl.textContent = n;
+  const iv = setInterval(() => {
+    n--;
+    if (n <= 0) {
+      clearInterval(iv);
+      countdownEl.style.display = 'none';
+      fire();
+    } else {
+      countdownEl.textContent = n;
+    }
+  }, 1000);
+}
+
+function fire() {
+  if (pendingKind === 'snap') {
+    // grab the very next frame
+    xrSession.requestAnimationFrame((t, frame) => {
+      const snap = sampleFrame(frame, xrRefSpace, xrSession);
+      mode = 'idle';
+      if (!snap) { hudStatus.textContent = 'Missed — no hands tracked. Try again.'; return; }
+      store({ kind: 'snapshot', frames: [{ t: r5(t), ...snap }] });
+    });
+  } else {
+    clipFrames = [];
+    clipEndsAt = performance.now() + (parseInt(document.getElementById('clipMs').value, 10) || 1500);
+    mode = 'clip';
+    recDot.style.display = 'flex';
+  }
+}
+
+function finishClip() {
+  mode = 'idle';
+  recDot.style.display = 'none';
+  if (!clipFrames.length) { hudStatus.textContent = 'Missed — no hands tracked. Try again.'; return; }
+  store({ kind: 'clip', frames: clipFrames });
+  clipFrames = [];
+}
+
+function store(payload) {
+  const label = labels[labelIdx];
+  takeCounts[label] = (takeCounts[label] || 0) + 1;
+
+  const entry = {
+    label,
+    take: takeCounts[label],
+    kind: payload.kind,
+    timestamp: new Date().toISOString(),
+    source: 'webxr-quest',
+    referenceSpace: 'local-floor',
+    units: 'metres',
+    jointOrder: JOINT_NAMES,
+    frameCount: payload.frames.length,
+    frames: payload.frames
+  };
+  window.captures.push(entry);
+
+  const f0 = payload.frames[0];
+  console.group(`%c⬤ ${label} · take ${entry.take} · ${payload.kind} · ${payload.frames.length} frame(s)`,
+    'color:#6ee7ff;font-weight:bold');
+  Object.values(f0.hands).forEach(h => {
+    console.log(`%c${h.handedness} hand — palmFacing ${h.palmFacing}`, 'color:#ff5fd2;font-weight:bold');
+    console.table(h.joints.map(j => ({
+      idx: j.i, joint: j.name, src: j.src,
+      x: j.pos.x, y: j.pos.y, z: j.pos.z,
+      lx: j.local.x, ly: j.local.y, lz: j.local.z
+    })));
+    console.log('curl', h.metrics.curl, 'spread', h.metrics.spread);
+  });
+  console.log(JSON.stringify(entry).slice(0, 400) + ' …');
+  console.groupEnd();
+
+  const target = parseInt(document.getElementById('repeats').value, 10) || 1;
+  hudStatus.textContent = `Saved ${label} (${takeCounts[label]}/${target})`;
+  if (takeCounts[label] >= target && labelIdx < labels.length - 1) {
+    labelIdx++;
+  }
+  updateHud();
+  refreshButtons();
+}
+
+function updateHud() {
+  const label = labels[labelIdx] || '—';
+  const target = parseInt(document.getElementById('repeats').value, 10) || 1;
+  hudLabel.textContent = label;
+  hudSub.textContent = `take ${(takeCounts[label] || 0)} / ${target}   ·   label ${labelIdx + 1} of ${labels.length}   ·   ${window.captures.length} saved`;
+}
+
+function refreshButtons() {
+  const has = window.captures.length > 0;
+  downloadBtn.disabled = copyBtn.disabled = clearBtn.disabled = !has;
+  countEl.textContent = has ? `${window.captures.length} capture(s)` : '';
+}
+
+/* ---------------- in-headset buttons ---------------- */
+document.getElementById('btnSnap').addEventListener('click', () => startCountdown('snap'));
+document.getElementById('btnClip').addEventListener('click', () => startCountdown('clip'));
+document.getElementById('btnNext').addEventListener('click', () => {
+  if (labelIdx < labels.length - 1) labelIdx++;
+  updateHud();
+});
+document.getElementById('btnPrev').addEventListener('click', () => {
+  if (labelIdx > 0) labelIdx--;
+  updateHud();
+});
+document.getElementById('btnExit').addEventListener('click', () => xrSession && xrSession.end());
+
+/* ---------------- desktop buttons ---------------- */
+downloadBtn.addEventListener('click', () => {
+  const blob = new Blob([JSON.stringify(window.captures, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `sign-captures-${Date.now()}.json`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+});
+copyBtn.addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(JSON.stringify(window.captures, null, 2));
+    copyBtn.textContent = 'Copied!';
+    setTimeout(() => copyBtn.textContent = 'Copy JSON', 1200);
+  } catch { dumpEl.value = JSON.stringify(window.captures, null, 2); }
+});
+clearBtn.addEventListener('click', () => {
+  window.captures = []; takeCounts = {}; dumpEl.value = '';
+  refreshButtons(); updateHud();
+});
+</script>
+
+</body>
+</html>
